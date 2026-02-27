@@ -110,19 +110,29 @@ async def detect_video(file: UploadFile = File(...)):
 
 @app.post("/detect/audio", response_model=AudioDetectionResponse)
 async def detect_audio(file: UploadFile = File(...)):
-    if not file.content_type.startswith("audio/"):
-        raise HTTPException(status_code=400, detail="Invalid audio file")
+
+    # Just check filename exists
+    if not file.filename:
+        raise HTTPException(status_code=400, detail="No file uploaded")
 
     temp_dir = tempfile.mkdtemp()
     audio_path = os.path.join(temp_dir, file.filename)
 
-    with open(audio_path, "wb") as buffer:
-        shutil.copyfileobj(file.file, buffer)
-
     try:
+        # Save uploaded file
+        with open(audio_path, "wb") as buffer:
+            shutil.copyfileobj(file.file, buffer)
+
+        # Try loading with librosa (supports mp3, wav, flac, etc.)
         result = audio_detector.predict(audio_path)
-    finally:
+
+    except Exception as e:
         shutil.rmtree(temp_dir)
+        raise HTTPException(status_code=400, detail="Invalid or corrupted audio file")
+
+    finally:
+        if os.path.exists(temp_dir):
+            shutil.rmtree(temp_dir)
 
     return result
 
