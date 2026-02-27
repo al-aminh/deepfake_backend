@@ -18,6 +18,10 @@ from schemas.video_schema import VideoDetectionResponse
 import tempfile
 import shutil
 
+# Audio detection imports (if needed in the future)
+from detectors.audio_detector import AudioDeepfakeDetector
+from schemas.audio_schema import AudioDetectionResponse
+
 
 app = FastAPI(
     title="AI Deepfake Detection API",
@@ -48,6 +52,7 @@ app.add_middleware(
 text_detector = TextAIDetector()
 image_detector = ImageDeepfakeDetector()
 video_detector = VideoDeepfakeDetector()
+audio_detector = AudioDeepfakeDetector()
 
 
 # -------------------- TEXT DETECTION --------------------
@@ -97,6 +102,25 @@ async def detect_video(file: UploadFile = File(...)):
 
     try:
         result = video_detector.predict(video_path)
+    finally:
+        shutil.rmtree(temp_dir)
+
+    return result
+
+
+@app.post("/detect/audio", response_model=AudioDetectionResponse)
+async def detect_audio(file: UploadFile = File(...)):
+    if not file.content_type.startswith("audio/"):
+        raise HTTPException(status_code=400, detail="Invalid audio file")
+
+    temp_dir = tempfile.mkdtemp()
+    audio_path = os.path.join(temp_dir, file.filename)
+
+    with open(audio_path, "wb") as buffer:
+        shutil.copyfileobj(file.file, buffer)
+
+    try:
+        result = audio_detector.predict(audio_path)
     finally:
         shutil.rmtree(temp_dir)
 
