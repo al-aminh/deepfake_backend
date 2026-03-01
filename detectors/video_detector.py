@@ -1,7 +1,7 @@
 import cv2
 import os
 import uuid
-from detectors.image_detector import ImageDeepfakeDetector
+from detectors.ffpp_face_image_detector import ImageDeepfakeDetector
 
 class VideoDeepfakeDetector:
     def __init__(self):

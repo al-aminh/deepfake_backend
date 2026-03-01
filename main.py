@@ -1,7 +1,7 @@
 import os
 from fastapi import FastAPI, HTTPException, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
-from PIL import Image
+from PIL import Image, ImageOps
 import io
 
 # Text detection imports
@@ -9,7 +9,8 @@ from detectors.text_detector import TextAIDetector
 from schemas.text_schema import TextDetectionRequest, TextDetectionResponse
 
 # Image detection imports
-from detectors.image_detector import ImageDeepfakeDetector
+import hashlib
+from detectors.susy_image_detector import SuSyImageDetector
 from schemas.image_schema import ImageDetectionResponse
 
 # Video detection imports
@@ -18,7 +19,7 @@ from schemas.video_schema import VideoDetectionResponse
 import tempfile
 import shutil
 
-# Audio detection imports (if needed in the future)
+# Audio detection imports 
 from detectors.audio_detector import AudioDeepfakeDetector
 from schemas.audio_schema import AudioDetectionResponse
 
@@ -50,7 +51,7 @@ app.add_middleware(
 
 # -------------------- LOAD MODELS ONCE --------------------
 text_detector = TextAIDetector()
-image_detector = ImageDeepfakeDetector()
+image_detector = SuSyImageDetector()
 video_detector = VideoDeepfakeDetector()
 audio_detector = AudioDeepfakeDetector()
 
@@ -67,26 +68,42 @@ def detect_ai_text(request: TextDetectionRequest):
     result = text_detector.predict(request.text)
     return result
 
-# -------------------- IMAGE DETECTION --------------------
+# -------------------- IMAGE DETECTION -------------------
+
 @app.post("/detect/image", response_model=ImageDetectionResponse)
 async def detect_image(file: UploadFile = File(...)):
-    if not file.content_type.startswith("image/"):
-        raise HTTPException(
-            status_code=400,
-            detail="Invalid file type. Please upload an image."
-        )
+    if not file.content_type or not file.content_type.startswith("image/"):
+        raise HTTPException(status_code=400, detail="Invalid file type. Please upload an image.")
 
     try:
         contents = await file.read()
-        image = Image.open(io.BytesIO(contents))
-    except Exception:
-        raise HTTPException(
-            status_code=400,
-            detail="Could not read image file"
-        )
+        if not contents:
+            raise HTTPException(status_code=400, detail="Empty image upload")
 
-    result = image_detector.predict(image)
-    return result
+        sha16 = hashlib.sha256(contents).hexdigest()[:16]
+
+        image = Image.open(io.BytesIO(contents))
+        image = ImageOps.exif_transpose(image).convert("RGB")
+
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=400, detail="Could not read image file")
+
+    res = image_detector.predict(image)
+
+    print("IMAGE sha16:", sha16, "size:", image.size, "top_label:", res.top_label)
+
+    return {
+        "fake_probability": res.fake_probability,
+        "real_probability": res.real_probability,
+        "verdict": res.verdict,
+        "top_label": res.top_label,
+        "scores": res.scores,
+        "patches_used": res.patches_used,
+    }
+
+
 
 # -------------------- VIDEO DETECTION --------------------
 @app.post("/detect/video", response_model=VideoDetectionResponse)
@@ -116,7 +133,8 @@ async def detect_audio(file: UploadFile = File(...)):
         raise HTTPException(status_code=400, detail="No file uploaded")
 
     temp_dir = tempfile.mkdtemp()
-    audio_path = os.path.join(temp_dir, file.filename)
+    ext = os.path.splitext(file.filename)[1] or ".mp3"
+    audio_path = os.path.join(temp_dir, f"upload{ext}")
 
     try:
         # Save uploaded file
@@ -127,6 +145,7 @@ async def detect_audio(file: UploadFile = File(...)):
         result = audio_detector.predict(audio_path)
 
     except Exception as e:
+        print("AUDIO ERROR:", e)
         shutil.rmtree(temp_dir)
         raise HTTPException(status_code=400, detail="Invalid or corrupted audio file")
 
